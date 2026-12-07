@@ -17,7 +17,6 @@ jobs:
 
       - name: Bootstrap source (first run only)
         run: |
-          set -x
           if [ -f source.tar.gz.b64 ]; then
             base64 -d source.tar.gz.b64 > /tmp/source.tar.gz
             tar xzf /tmp/source.tar.gz
@@ -42,7 +41,18 @@ jobs:
           gradle-version: '8.7'
 
       - name: Build debug APK
-        run: gradle :app:assembleDebug --no-daemon --stacktrace
+        run: |
+          set +e
+          gradle :app:assembleDebug --no-daemon --console=plain > /tmp/build.log 2>&1
+          status=$?
+          if [ $status -ne 0 ]; then
+            echo "===== BUILD FAILED ====="
+            grep -n "^e: \|error: \|What went wrong\|Execution failed\|Caused by:" -A4 /tmp/build.log | head -80
+            echo "===== END ====="
+          else
+            tail -5 /tmp/build.log
+          fi
+          exit $status
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
