@@ -38,16 +38,22 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.7'
+          gradle-version: '8.11.1'
 
-      - name: Build debug APK
+      - name: Restore signing key
+        run: |
+          echo "${{ secrets.SIGNING_BUNDLE }}" | base64 -d > /tmp/bundle.tar.gz
+          tar xzf /tmp/bundle.tar.gz -C .
+          ls -l hajeb.jks keystore.properties
+
+      - name: Build release APK
         run: |
           set +e
-          gradle :app:assembleDebug --no-daemon --console=plain > /tmp/build.log 2>&1
+          gradle :app:assembleRelease --no-daemon --console=plain > /tmp/build.log 2>&1
           status=$?
           if [ $status -ne 0 ]; then
             echo "===== BUILD FAILED ====="
-            grep -n "^e: \|error: \|What went wrong\|Execution failed\|Caused by:" -A4 /tmp/build.log | head -80
+            grep -n "^e: \|error: \|What went wrong\|Execution failed\|Caused by:" -A4 /tmp/build.log | head -100
             echo "===== END ====="
           else
             tail -5 /tmp/build.log
@@ -57,8 +63,8 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: hajeb-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: hajeb-release-apk
+          path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
       - name: Publish APK to release
@@ -66,4 +72,4 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           VERSION=$(grep -m1 'versionName' app/build.gradle.kts | sed 's/.*"\(.*\)".*/\1/')
-          gh release create "v$VERSION" app/build/outputs/apk/debug/app-debug.apk --title "Hajeb $VERSION" --notes "Debug APK built from commit $GITHUB_SHA." || gh release upload "v$VERSION" app/build/outputs/apk/debug/app-debug.apk --clobber
+          gh release create "v$VERSION" app/build/outputs/apk/release/app-release.apk --title "Hajeb $VERSION" --notes "Signed release APK built from commit $GITHUB_SHA." || gh release upload "v$VERSION" app/build/outputs/apk/release/app-release.apk --clobber
