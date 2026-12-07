@@ -103,7 +103,7 @@ class DnsVpnService : VpnService() {
             builder.setMetered(false)
         }
 
-        val fd: ParcelFileDescriptor?
+        var fd: ParcelFileDescriptor? = null
         try {
             fd = builder.establish()
         } catch (e: Exception) {
@@ -434,10 +434,10 @@ class DnsVpnService : VpnService() {
             }
         }
 
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        @Suppress("DEPRECATION")
+        val builder: Notification.Builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL_ID)
         } else {
-            @Suppress("DEPRECATION")
             Notification.Builder(this)
         }
         builder.setContentTitle(getString(R.string.app_name))
