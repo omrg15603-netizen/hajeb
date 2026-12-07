@@ -133,7 +133,7 @@ class ConfigReceiver : BroadcastReceiver() {
         if (!Dhizuku.init(context)) return "error: Dhizuku is not installed"
         if (!Dhizuku.isAvailable()) return "error: Dhizuku is installed but not active"
         if (Dhizuku.isPermissionGranted()) return "ok: Dhizuku permission already granted"
-        Dhizuku.requestPermission(context, object : DhizukuRequestPermissionListener {
+        Dhizuku.requestPermission(object : DhizukuRequestPermissionListener {
             override fun onRequestPermission(grantResult: Int) {
                 Log.i(TAG, "Dhizuku permission result: " + grantResult)
             }
