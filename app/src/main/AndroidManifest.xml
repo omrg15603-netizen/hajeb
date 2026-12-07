@@ -33,7 +33,8 @@
 
         <receiver
             android:name=".ConfigReceiver"
-            android:exported="true">
+            android:exported="true"
+            android:permission="android.permission.DUMP">
             <intent-filter>
                 <action android:name="com.hajeb.blocker.STATUS" />
                 <action android:name="com.hajeb.blocker.SET_PRIVATE_DNS" />

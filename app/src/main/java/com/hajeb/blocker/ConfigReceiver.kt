@@ -5,7 +5,6 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.os.Binder
 import android.os.Build
 import android.content.ServiceConnection
 import android.os.IBinder
@@ -46,8 +45,9 @@ class ConfigReceiver : BroadcastReceiver() {
         const val ACTION_CLEAR_DEVICE_OWNER = "com.hajeb.blocker.CLEAR_DEVICE_OWNER"
         const val ACTION_REQUEST_DHIZUKU = "com.hajeb.blocker.REQUEST_DHIZUKU"
 
-        private const val SHELL_UID = 2000
-        private const val ROOT_UID = 0
+        const val KEY_PRIVATE_DNS_MODE = "private_dns_mode"
+        const val KEY_PRIVATE_DNS_SERVER = "private_dns_specified_server"
+        const val KEY_PRIVATE_DNS_HOSTNAME = "private_dns_specified_hostname"
 
         // Values of DevicePolicyManager.PRIVATE_DNS_MODE_* (the setter itself is not in the public SDK).
         private const val MODE_OPPORTUNISTIC = 2
@@ -66,12 +66,10 @@ class ConfigReceiver : BroadcastReceiver() {
             return
         }
 
-        val uid = Binder.getCallingUid()
-        if (uid != SHELL_UID && uid != ROOT_UID) {
-            Log.w(TAG, "refused " + intent.action + " from uid " + uid)
-            setResultData("denied: only a shell (adb or Shizuku) can configure this app")
-            return
-        }
+        // Who may configure this app is enforced by the system, not here: the
+        // manifest puts android.permission.DUMP on this receiver, which only the
+        // shell user (adb, Shizuku) and root hold. Reading Binder.getCallingUid()
+        // here would always answer 1000, the system server that delivers it.
 
         if (action == ACTION_SET_PRIVATE_DNS ||
             action == ACTION_CLEAR_PRIVATE_DNS ||
@@ -83,10 +81,13 @@ class ConfigReceiver : BroadcastReceiver() {
             val host = intent.getStringExtra("host")
             val pending = goAsync()
             val thread = Thread {
-                val message = try {
+                var message = try {
                     runPrivileged(context, action, host)
                 } catch (e: Exception) {
                     "error: " + e.message
+                }
+                if (action == ACTION_SET_PRIVATE_DNS && message.startsWith("ok")) {
+                    message = verifyPrivateDns(context, host, message)
                 }
                 finishWith(context, message, pending)
             }
@@ -114,6 +115,31 @@ class ConfigReceiver : BroadcastReceiver() {
         } catch (e: Exception) {
             // ignore
         }
+    }
+
+    /**
+     * The privileged write happens inside Dhizuku's process. Read the global
+     * settings back before reporting success, so a set that silently did not land
+     * answers with an error instead of "ok".
+     */
+    private fun verifyPrivateDns(context: Context, host: String?, message: String): String {
+        if (host.isNullOrEmpty()) return "error: pass --es host <hostname>"
+        repeat(6) {
+            val mode = Settings.Global.getString(context.contentResolver, KEY_PRIVATE_DNS_MODE)
+            val server = Settings.Global.getString(context.contentResolver, KEY_PRIVATE_DNS_SERVER)
+                ?: Settings.Global.getString(context.contentResolver, KEY_PRIVATE_DNS_HOSTNAME)
+            if (mode == "hostname" && server == host) return message + " (confirmed in settings)"
+            try {
+                Thread.sleep(500)
+            } catch (e: InterruptedException) {
+                return message
+            }
+        }
+        val mode = Settings.Global.getString(context.contentResolver, KEY_PRIVATE_DNS_MODE)
+        val server = Settings.Global.getString(context.contentResolver, KEY_PRIVATE_DNS_SERVER)
+            ?: Settings.Global.getString(context.contentResolver, KEY_PRIVATE_DNS_HOSTNAME)
+        return "error: Private DNS did not change (mode=" + mode + ", server=" + server +
+            "). The Dhizuku call answered ok but the setting did not land."
     }
 
     private fun finishWith(context: Context, message: String, pending: BroadcastReceiver.PendingResult) {
@@ -357,12 +383,13 @@ class ConfigReceiver : BroadcastReceiver() {
             parts.add("uninstall blocked: " + (if (dpm.isUninstallBlocked(admin, context.packageName)) "yes" else "no"))
         }
         val mode = try {
-            Settings.Global.getString(context.contentResolver, "private_dns_mode")
+            Settings.Global.getString(context.contentResolver, KEY_PRIVATE_DNS_MODE)
         } catch (e: Exception) {
             null
         }
         val host = try {
-            Settings.Global.getString(context.contentResolver, "private_dns_specified_hostname")
+            Settings.Global.getString(context.contentResolver, KEY_PRIVATE_DNS_SERVER)
+                ?: Settings.Global.getString(context.contentResolver, KEY_PRIVATE_DNS_HOSTNAME)
         } catch (e: Exception) {
             null
         }

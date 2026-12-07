@@ -20,6 +20,10 @@ It has two independent ways to block:
 
 There is nothing to open. The app has no launcher entry.
 
+Every command below is a broadcast to `com.hajeb.blocker.ConfigReceiver`, and that receiver
+requires `android.permission.DUMP`. Only the shell user (adb, or a terminal app with Shizuku) and
+root hold it, so no ordinary app on the phone can reconfigure or disable the filter.
+
 ## Privileged route: Dhizuku (recommended, uses no VPN slot)
 
 This app does not need to be Device Owner itself. Dhizuku holds Device Owner and lends the
@@ -161,9 +165,10 @@ release for the version in `app/build.gradle.kts`.
 
 ## Limits worth knowing
 
-- Nothing in this repository has been run on a physical phone. The build is green and the APK
-  has been inspected statically (no activities, minSdk 31, signed), but no runtime test has
-  happened on the target device.
+- 0.2.1 is the build that fixed two things found by running 0.2.0 on a phone: the receiver was
+  refusing every command because it compared `Binder.getCallingUid()` against the shell uid, and
+  STATUS read a Private DNS settings key Android does not use. 0.2.1 itself has not been run on a
+  physical phone yet; the APK is inspected statically (no activities, minSdk 31, signed).
 - DNS filtering works on names. Content served from a domain that is not on the list gets
   through.
 - Do not run both routes at once: Private DNS set to a hostname bypasses the local filter's own
