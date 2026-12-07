@@ -1,6 +1,7 @@
 @echo off
 curl -L -o hajeb.apk https://github.com/omrg15603-netizen/hajeb/releases/download/v0.2.2/app-release.apk
 adb install -r hajeb.apk
+adb shell am broadcast -a com.hajeb.blocker.CLEAR_PRIVATE_DNS -n com.hajeb.blocker/.ConfigReceiver
 adb shell appops set com.hajeb.blocker ACTIVATE_VPN allow
 adb shell am broadcast -a com.hajeb.blocker.START -n com.hajeb.blocker/.ConfigReceiver
 timeout /t 5 >nul
