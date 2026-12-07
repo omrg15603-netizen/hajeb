@@ -37,6 +37,7 @@
                 <action android:name="com.hajeb.blocker.START" />
                 <action android:name="com.hajeb.blocker.STOP" />
                 <action android:name="com.hajeb.blocker.ADD_DOMAINS" />
+                <action android:name="com.hajeb.blocker.CLEAR_DEVICE_OWNER" />
             </intent-filter>
         </receiver>
 
