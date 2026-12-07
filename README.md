@@ -16,20 +16,26 @@ It has two independent ways to block:
 
 There is nothing to open. The app has no launcher entry.
 
-## Device Owner (needed for enforcement and uninstall blocking)
+## Privileged route: Dhizuku (recommended, uses no VPN slot)
 
-Android refuses to hand out Device Owner while any account is on the phone, so this means
-removing every account or a factory reset first, then:
+This app does not need to be Device Owner itself. Dhizuku holds Device Owner and lends the
+privilege to apps that ask. If Dhizuku is not on the phone, the privileged commands answer with
+an error and the local filter below still works.
 
-    adb shell dpm set-device-owner com.hajeb.blocker/.AdminReceiver
+One-time permission grant. The consent dialog belongs to Dhizuku, so the app needs no screen:
+
+    am broadcast -a com.hajeb.blocker.REQUEST_DHIZUKU -n com.hajeb.blocker/.ConfigReceiver
+
+then tap Allow in Dhizuku's dialog. That is the whole grant. (Run the command from adb, or from
+a terminal app with Shizuku, since there is no UI in this app.)
 
 Then:
 
-    # block uninstall: factory reset becomes the only way out
-    adb shell am broadcast -a com.hajeb.blocker.BLOCK_UNINSTALL -n com.hajeb.blocker/.ConfigReceiver
-
     # enforce a filtering resolver over DNS-over-TLS, uses no VPN slot
-    adb shell am broadcast -a com.hajeb.blocker.SET_PRIVATE_DNS --es host family.adguard-dns.com -n com.hajeb.blocker/.ConfigReceiver
+    am broadcast -a com.hajeb.blocker.SET_PRIVATE_DNS --es host family.adguard-dns.com -n com.hajeb.blocker/.ConfigReceiver
+
+    # block uninstall: factory reset becomes the only way out
+    am broadcast -a com.hajeb.blocker.BLOCK_UNINSTALL -n com.hajeb.blocker/.ConfigReceiver
 
 Free resolvers that filter adult content (all answer DNS-over-TLS on port 853):
 
@@ -42,35 +48,37 @@ Free resolvers that filter adult content (all answer DNS-over-TLS on port 853):
 For your own blocklist, make a free NextDNS profile, add domains and blocklists there, and use
 the hostname NextDNS gives you (`xxxxxx.dns.nextdns.io`). Free tier allows 300k queries a month.
 
+How it works: the app binds a small service into Dhizuku's Device Owner process, and the
+DevicePolicyManager calls run there. The Device Owner admin on the phone stays Dhizuku's own
+(`com.rosan.dhizuku/.server.DhizukuDAReceiver`); this app never becomes an admin.
+
 ## Undo everything
 
-One command puts the phone back the way it was:
+Order matters, and the first step is in Dhizuku, not here:
 
-    adb shell am broadcast -a com.hajeb.blocker.CLEAR_DEVICE_OWNER -n com.hajeb.blocker/.ConfigReceiver
+    # 1. give Private DNS back to Android's default
+    am broadcast -a com.hajeb.blocker.CLEAR_PRIVATE_DNS -n com.hajeb.blocker/.ConfigReceiver
+
+    # 2. stop the local filter if it is running
+    am stopservice -n com.hajeb.blocker/.DnsVpnService
+
+    # 3. remove the app
     adb uninstall com.hajeb.blocker
 
-That command does three things, in this order: unblocks uninstall, gives Private DNS back to
-Android's default (Automatic), then clears Device Owner so the app is an ordinary app again.
-Check the result line it prints back. The same three steps by hand:
+Uninstall blocking, if it was turned on, makes step 3 fail until it is undone. Undo it with
+`CLEAR_PRIVATE_DNS`-style access to Dhizuku: open Dhizuku, or ask for the app to be unblocked
+before removing it. If the phone refuses the uninstall, that is the block doing its job.
 
-    adb shell am broadcast -a com.hajeb.blocker.CLEAR_PRIVATE_DNS -n com.hajeb.blocker/.ConfigReceiver
-    # then, once it is no longer device owner:
-    adb shell dpm remove-active-admin --user 0 com.hajeb.blocker/.AdminReceiver
-    adb uninstall com.hajeb.blocker
-
-A factory reset also removes all of it. Nothing here survives that.
+To remove Dhizuku itself and give Device Owner up: open Dhizuku, tap Deactivate, confirm. Only
+after that can Dhizuku be uninstalled. `dpm remove-active-admin` does not work on a device
+owner, and a factory reset also clears it.
 
 What is and is not affected:
 
-- Removing accounts to qualify for Device Owner: the phone keeps its apps and files. That
-  account's own local data leaves the device (contacts, mail cache, Play services state, apps
-  signed in with it) and comes back when the account is added again. Some apps will ask you to
-  sign in again.
-- A factory reset erases everything on the phone.
-- Uninstalling the app afterwards leaves your files and other apps alone. What is lost is the
-  app's own state: domains added with ADD_DOMAINS and the block counters.
-- Uninstall blocking covers this app only. It does not stop you removing or changing anything
-  else on the phone.
+- Nothing here touches your accounts, files or other apps.
+- Uninstalling this app loses only its own state: domains added with ADD_DOMAINS and counters.
+- Uninstall blocking covers this app only.
+- A factory reset removes all of it.
 
 ## Local filter (uses the VPN slot while it runs)
 

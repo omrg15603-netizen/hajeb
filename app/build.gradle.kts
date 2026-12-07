@@ -29,4 +29,12 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+
+    buildFeatures {
+        aidl = true
+    }
+}
+
+dependencies {
+    implementation("io.github.iamr0s:Dhizuku-API:2.8.0")
 }

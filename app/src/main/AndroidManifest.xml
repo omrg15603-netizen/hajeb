@@ -26,6 +26,11 @@
                 android:value="On-device DNS filtering for content blocking" />
         </service>
 
+        <!-- Dhizuku binds this into its own Device Owner process. -->
+        <service
+            android:name=".HajebUserService"
+            android:exported="true" />
+
         <receiver
             android:name=".ConfigReceiver"
             android:exported="true">
@@ -38,6 +43,7 @@
                 <action android:name="com.hajeb.blocker.STOP" />
                 <action android:name="com.hajeb.blocker.ADD_DOMAINS" />
                 <action android:name="com.hajeb.blocker.CLEAR_DEVICE_OWNER" />
+                <action android:name="com.hajeb.blocker.REQUEST_DHIZUKU" />
             </intent-filter>
         </receiver>
 

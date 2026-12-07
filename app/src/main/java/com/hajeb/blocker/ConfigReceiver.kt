@@ -7,9 +7,16 @@ import android.content.Context
 import android.content.Intent
 import android.os.Binder
 import android.os.Build
+import android.content.ServiceConnection
+import android.os.IBinder
 import android.provider.Settings
 import android.util.Log
+import com.rosan.dhizuku.api.Dhizuku
+import com.rosan.dhizuku.api.DhizukuRequestPermissionListener
+import com.rosan.dhizuku.api.DhizukuUserServiceArgs
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Every knob this app has is turned from a shell: adb from a computer, or Shizuku
@@ -37,6 +44,7 @@ class ConfigReceiver : BroadcastReceiver() {
         const val ACTION_STOP = "com.hajeb.blocker.STOP"
         const val ACTION_ADD_DOMAINS = "com.hajeb.blocker.ADD_DOMAINS"
         const val ACTION_CLEAR_DEVICE_OWNER = "com.hajeb.blocker.CLEAR_DEVICE_OWNER"
+        const val ACTION_REQUEST_DHIZUKU = "com.hajeb.blocker.REQUEST_DHIZUKU"
 
         private const val SHELL_UID = 2000
         private const val ROOT_UID = 0
@@ -47,6 +55,17 @@ class ConfigReceiver : BroadcastReceiver() {
     }
 
     override fun onReceive(context: Context, intent: Intent) {
+        val action = intent.action ?: ""
+
+        // The only action any caller may trigger: it just asks Dhizuku to show its
+        // own consent dialog, and nothing happens unless the user taps Allow.
+        if (action == ACTION_REQUEST_DHIZUKU) {
+            val message = requestDhizuku(context)
+            Log.i(TAG, message)
+            setResultData(message)
+            return
+        }
+
         val uid = Binder.getCallingUid()
         if (uid != SHELL_UID && uid != ROOT_UID) {
             Log.w(TAG, "refused " + intent.action + " from uid " + uid)
@@ -54,17 +73,34 @@ class ConfigReceiver : BroadcastReceiver() {
             return
         }
 
-        val action = intent.action ?: ""
+        if (action == ACTION_SET_PRIVATE_DNS ||
+            action == ACTION_CLEAR_PRIVATE_DNS ||
+            action == ACTION_BLOCK_UNINSTALL ||
+            action == ACTION_CLEAR_DEVICE_OWNER
+        ) {
+            // These go through Dhizuku, which means waiting on a service binding,
+            // so the receiver stays alive with goAsync() until it answers.
+            val host = intent.getStringExtra("host")
+            val pending = goAsync()
+            val thread = Thread {
+                val message = try {
+                    runPrivileged(context, action, host)
+                } catch (e: Exception) {
+                    "error: " + e.message
+                }
+                finishWith(context, message, pending)
+            }
+            thread.isDaemon = true
+            thread.start()
+            return
+        }
+
         val message = try {
             when (action) {
                 ACTION_STATUS -> status(context)
-                ACTION_SET_PRIVATE_DNS -> setPrivateDns(context, intent.getStringExtra("host"))
-                ACTION_CLEAR_PRIVATE_DNS -> clearPrivateDns(context)
-                ACTION_BLOCK_UNINSTALL -> blockUninstall(context)
                 ACTION_START -> startFilter(context)
                 ACTION_STOP -> stopFilter(context)
                 ACTION_ADD_DOMAINS -> addDomains(context, intent.getStringExtra("domains"))
-                ACTION_CLEAR_DEVICE_OWNER -> clearDeviceOwner(context)
                 else -> "unknown action: " + action
             }
         } catch (e: Exception) {
@@ -77,6 +113,71 @@ class ConfigReceiver : BroadcastReceiver() {
             File(context.filesDir, "last_result.txt").writeText(message)
         } catch (e: Exception) {
             // ignore
+        }
+    }
+
+    private fun finishWith(context: Context, message: String, pending: BroadcastReceiver.PendingResult) {
+        Log.i(TAG, message)
+        try {
+            File(context.filesDir, "last_result.txt").writeText(message)
+        } catch (e: Exception) {
+            // ignore
+        }
+        pending.setResultData(message)
+        pending.finish()
+    }
+
+    // ---------------------------------------------------------------- Dhizuku
+
+    private fun requestDhizuku(context: Context): String {
+        if (!Dhizuku.init(context)) return "error: Dhizuku is not installed"
+        if (!Dhizuku.isAvailable()) return "error: Dhizuku is installed but not active"
+        if (Dhizuku.isPermissionGranted()) return "ok: Dhizuku permission already granted"
+        Dhizuku.requestPermission(context, object : DhizukuRequestPermissionListener {
+            override fun onRequestPermission(grantResult: Int) {
+                Log.i(TAG, "Dhizuku permission result: " + grantResult)
+            }
+        })
+        return "ok: asked Dhizuku for permission, tap Allow in its dialog"
+    }
+
+    /**
+     * Runs one privileged call inside Dhizuku's Device Owner process, so this app
+     * never has to be Device Owner itself.
+     */
+    private fun runPrivileged(context: Context, action: String, host: String?): String {
+        if (!Dhizuku.init(context)) return "error: Dhizuku is not installed"
+        if (!Dhizuku.isAvailable()) return "error: Dhizuku is installed but not active"
+        if (!Dhizuku.isPermissionGranted()) {
+            return "error: Dhizuku permission not granted. Run: am broadcast -a com.hajeb.blocker.REQUEST_DHIZUKU -n com.hajeb.blocker/.ConfigReceiver"
+        }
+
+        val latch = CountDownLatch(1)
+        var remote: IHajebPrivileged? = null
+        val args = DhizukuUserServiceArgs(ComponentName(context, HajebUserService::class.java))
+        val connection = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+                if (service != null) remote = IHajebPrivileged.Stub.asInterface(service)
+                latch.countDown()
+            }
+
+            override fun onServiceDisconnected(name: ComponentName?) {
+                // the call below reports the failure
+            }
+        }
+        val bound = Dhizuku.bindUserService(args, connection, 15000L, null)
+        if (!bound) return "error: Dhizuku refused to start the service"
+        if (!latch.await(20, TimeUnit.SECONDS)) {
+            return "error: the Dhizuku service did not come up in 20 seconds"
+        }
+        val service = remote ?: return "error: the Dhizuku service returned no binder"
+
+        return when (action) {
+            ACTION_SET_PRIVATE_DNS -> service.setPrivateDns(host)
+            ACTION_CLEAR_PRIVATE_DNS -> service.clearPrivateDns()
+            ACTION_BLOCK_UNINSTALL -> service.blockUninstall(context.packageName)
+            ACTION_CLEAR_DEVICE_OWNER -> service.clearPrivateDns()
+            else -> "error: unknown privileged action"
         }
     }
 
