@@ -9,10 +9,13 @@ https://github.com/omrg15603-netizen/hajeb/releases/latest
 
 It has two independent ways to block:
 
-1. **Private DNS, enforced through Device Owner.** Android resolves every domain through a
-   filtering DNS-over-TLS resolver. Uses **no VPN slot**, so another VPN can still be used.
-2. **Local filter.** A `VpnService` that checks every DNS query against a blocklist on the
-   phone. This one holds Android's single VPN slot while it runs.
+1. **Local filter.** A `VpnService` that checks every DNS query against a blocklist on the
+   phone. This is the route that works on the phone this was built for (Samsung A06, Android 16,
+   One UI 8). It holds Android's single VPN slot while it runs, and one command gives it back.
+2. **Private DNS, enforced through Device Owner.** Android resolves every domain through a
+   filtering DNS-over-TLS resolver. Uses **no VPN slot**, so another VPN can still be used. On
+   the A06 this was tested on, the Dhizuku call answered ok but the phone did not filter through
+   it, so treat this route as unproven there and use the local filter instead.
 
 ## Install
 
@@ -24,7 +27,35 @@ Every command below is a broadcast to `com.hajeb.blocker.ConfigReceiver`, and th
 requires `android.permission.DUMP`. Only the shell user (adb, or a terminal app with Shizuku) and
 root hold it, so no ordinary app on the phone can reconfigure or disable the filter.
 
-## Privileged route: Dhizuku (recommended, uses no VPN slot)
+## Local filter (the route that works, uses the VPN slot while it runs)
+
+Install the signed APK from the latest release, then:
+
+    adb install -r app-release.apk
+    adb shell appops set com.hajeb.blocker ACTIVATE_VPN allow
+    adb shell am broadcast -a com.hajeb.blocker.START -n com.hajeb.blocker/.ConfigReceiver
+
+Undo, in one line:
+
+    adb shell am broadcast -a com.hajeb.blocker.STOP -n com.hajeb.blocker/.ConfigReceiver
+
+If Private DNS is pinned to a hostname, Android sends DNS straight to that resolver and this
+filter never sees a query. Clear it first:
+
+    adb shell am broadcast -a com.hajeb.blocker.CLEAR_PRIVATE_DNS -n com.hajeb.blocker/.ConfigReceiver
+
+How it works: the VPN takes only traffic to its own DNS address (`10.111.222.2`), which Android
+uses as the system resolver while it is up. Ordinary traffic keeps using the normal network
+path and nothing is proxied. Queries are checked against `app/src/main/assets/blocklist.txt`
+with suffix matching (`pornhub.com` also covers `www.pornhub.com`); blocked names get NXDOMAIN
+straight away, everything else is forwarded to `1.1.1.1` then `9.9.9.9`. Nothing sets it as an
+always-on VPN, so it never locks the VPN slot when it is stopped.
+
+Add domains without rebuilding:
+
+    adb shell am broadcast -a com.hajeb.blocker.ADD_DOMAINS --es domains "one.com,two.com" -n com.hajeb.blocker/.ConfigReceiver
+
+## Privileged route: Dhizuku (uses no VPN slot, not proven on the A06)
 
 This app does not need to be Device Owner itself. Dhizuku holds Device Owner and lends the
 privilege to apps that ask. If Dhizuku is not on the phone, the privileged commands answer with
@@ -60,25 +91,6 @@ the hostname NextDNS gives you (`xxxxxx.dns.nextdns.io`). Free tier allows 300k 
 How it works: the app binds a small service into Dhizuku's Device Owner process, and the
 DevicePolicyManager calls run there. The Device Owner admin on the phone stays Dhizuku's own
 (`com.rosan.dhizuku/.server.DhizukuDAReceiver`); this app never becomes an admin.
-
-## Local filter (uses the VPN slot while it runs)
-
-    # grant VPN consent once, so nothing has to be tapped on the phone
-    adb shell appops set com.hajeb.blocker ACTIVATE_VPN allow
-
-    adb shell am broadcast -a com.hajeb.blocker.START -n com.hajeb.blocker/.ConfigReceiver
-    adb shell am broadcast -a com.hajeb.blocker.STOP -n com.hajeb.blocker/.ConfigReceiver
-
-How it works: the VPN takes only traffic to its own DNS address (`10.111.222.2`), which Android
-uses as the system resolver while it is up. Ordinary traffic keeps using the normal network
-path and nothing is proxied. Queries are checked against `app/src/main/assets/blocklist.txt`
-with suffix matching (`pornhub.com` also covers `www.pornhub.com`); blocked names get NXDOMAIN
-straight away, everything else is forwarded to `1.1.1.1` then `9.9.9.9`. Nothing sets it as an
-always-on VPN, so it never locks the VPN slot when it is stopped.
-
-Add domains without rebuilding:
-
-    adb shell am broadcast -a com.hajeb.blocker.ADD_DOMAINS --es domains "one.com,two.com" -n com.hajeb.blocker/.ConfigReceiver
 
 ## What happens while another VPN is connected
 
@@ -174,12 +186,13 @@ release for the version in `app/build.gradle.kts`.
 
 ## Limits worth knowing
 
-- 0.2.2 is the build that fixed three things found by running 0.2.0 on a phone: the receiver
-  refused every command because it compared `Binder.getCallingUid()` against the shell uid (now
-  the manifest puts `android.permission.DUMP` on it), STATUS read a Private DNS settings key
-  Android does not use, and the local filter called `establish()` without `VpnService.prepare()`
-  so it never built a tunnel. 0.2.2 has not itself been run on a physical phone yet; the APK is
-  inspected statically (no activities, minSdk 31, signed).
+- 0.2.2 was run on the phone this was built for and the local filter worked: 70 rules loaded,
+  `pornhub.com` answered `unknown host`, `wikipedia.org` resolved, blocked counter moved to 1.
+  Two earlier bugs were found on that phone and fixed in 0.2.2: the receiver refused every
+  command because it compared `Binder.getCallingUid()` against the shell uid (the manifest now
+  puts `android.permission.DUMP` on it), and the local filter called `establish()` without
+  `VpnService.prepare()` so it never built a tunnel. The Private DNS route was not proven on that
+  phone.
 - DNS filtering works on names. Content served from a domain that is not on the list gets
   through.
 - Do not run both routes at once: Private DNS set to a hostname bypasses the local filter's own
