@@ -95,6 +95,15 @@ Plainly, filtering is not guaranteed then:
 Neither route filters inside an app that uses its own encrypted DNS (DNS-over-HTTPS), and the
 local filter handles UDP DNS only, not TCP.
 
+## Reading the log
+
+Every command result and every blocked domain is logged under one tag:
+
+    adb logcat -s Hajeb
+
+`blocked pornhub.com` means the filter answered a query itself. `VPN consent is missing` means the
+ACTIVATE_VPN appop was not granted, and the line names the command that grants it.
+
 ## Status
 
     adb shell am broadcast -a com.hajeb.blocker.STATUS -n com.hajeb.blocker/.ConfigReceiver
@@ -165,10 +174,12 @@ release for the version in `app/build.gradle.kts`.
 
 ## Limits worth knowing
 
-- 0.2.1 is the build that fixed two things found by running 0.2.0 on a phone: the receiver was
-  refusing every command because it compared `Binder.getCallingUid()` against the shell uid, and
-  STATUS read a Private DNS settings key Android does not use. 0.2.1 itself has not been run on a
-  physical phone yet; the APK is inspected statically (no activities, minSdk 31, signed).
+- 0.2.2 is the build that fixed three things found by running 0.2.0 on a phone: the receiver
+  refused every command because it compared `Binder.getCallingUid()` against the shell uid (now
+  the manifest puts `android.permission.DUMP` on it), STATUS read a Private DNS settings key
+  Android does not use, and the local filter called `establish()` without `VpnService.prepare()`
+  so it never built a tunnel. 0.2.2 has not itself been run on a physical phone yet; the APK is
+  inspected statically (no activities, minSdk 31, signed).
 - DNS filtering works on names. Content served from a domain that is not on the list gets
   through.
 - Do not run both routes at once: Private DNS set to a hostname bypasses the local filter's own

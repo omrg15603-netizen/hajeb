@@ -8,6 +8,7 @@ import android.content.Intent
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.util.Log
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.DatagramPacket
@@ -27,6 +28,8 @@ import java.util.concurrent.Executors
 class DnsVpnService : VpnService() {
 
     companion object {
+        const val TAG = "Hajeb"
+
         const val ACTION_START = "com.hajeb.blocker.action.START"
         const val ACTION_STOP = "com.hajeb.blocker.action.STOP"
 
@@ -93,6 +96,25 @@ class DnsVpnService : VpnService() {
 
     private fun startVpn() {
         if (running) return
+
+        // establish() only works for a package that has been prepared. With the
+        // ACTIVATE_VPN appop granted (adb shell appops set com.hajeb.blocker
+        // ACTIVATE_VPN allow) prepare() returns null and no dialog is needed.
+        val consent = try {
+            VpnService.prepare(this)
+        } catch (e: Exception) {
+            Log.e(TAG, "VpnService.prepare failed: " + e.message)
+            null
+        }
+        if (consent != null) {
+            Log.e(TAG, "VPN consent is missing: prepare() returned an Intent, so no tunnel was built. " +
+                "Grant it with: adb shell appops set com.hajeb.blocker ACTIVATE_VPN allow")
+            getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putBoolean(KEY_ENABLED, false).apply()
+            stopSelf()
+            return
+        }
+
         val builder = Builder()
         builder.setSession(getString(R.string.app_name))
         builder.addAddress(VPN_ADDRESS, 32)
@@ -110,6 +132,7 @@ class DnsVpnService : VpnService() {
             fd = null
         }
         if (fd == null) {
+            Log.e(TAG, "establish() returned null, so no tunnel was built (consent or another VPN)")
             getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit().putBoolean(KEY_ENABLED, false).apply()
             stopSelf()
@@ -118,6 +141,7 @@ class DnsVpnService : VpnService() {
 
         tun = fd
         running = true
+        Log.i(TAG, "local filter started, rules=" + (blocklist?.size() ?: 0))
         startForegroundCompat(buildNotification(blockedTotal))
         getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_ENABLED, true).apply()
@@ -232,6 +256,7 @@ class DnsVpnService : VpnService() {
     private fun recordBlocked(name: String) {
         blockedTotal += 1
         lastBlocked = name
+        Log.i(TAG, "blocked " + name)
         val now = System.currentTimeMillis()
         if (now - lastFlush > 1500) {
             lastFlush = now
