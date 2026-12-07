@@ -1,0 +1,59 @@
+name: build
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Bootstrap source (first run only)
+        run: |
+          set -x
+          if [ -f source.tar.gz.b64 ]; then
+            base64 -d source.tar.gz.b64 > /tmp/source.tar.gz
+            tar xzf /tmp/source.tar.gz
+            rm -f source.tar.gz.b64
+          fi
+          rm -rf .github/workflows/.github
+          if [ -d .github/workflows/build.yml ]; then rm -rf .github/workflows/build.yml; fi
+          git config user.name "hajeb-bootstrap"
+          git config user.email "actions@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || { git commit -m "Add project source"; git push; }
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build debug APK
+        run: gradle :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hajeb-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: Publish APK to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(grep -m1 'versionName' app/build.gradle.kts | sed 's/.*"\(.*\)".*/\1/')
+          gh release create "v$VERSION" app/build/outputs/apk/debug/app-debug.apk --title "Hajeb $VERSION" --notes "Debug APK built from commit $GITHUB_SHA." || gh release upload "v$VERSION" app/build/outputs/apk/debug/app-debug.apk --clobber
